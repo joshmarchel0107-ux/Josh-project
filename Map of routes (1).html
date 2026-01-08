@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Chronicles of Global Discovery - 2D Map</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Crimson+Pro:ital,wght@0,400;0,700;1,400&family=Inter:wght@400;600;800&display=swap');
+        
+        body { margin: 0; overflow: hidden; background-color: #050810; font-family: 'Inter', sans-serif; touch-action: none; }
+        #canvas-container { width: 100vw; height: 100vh; cursor: grab; background-color: #050810; }
+        #canvas-container:active { cursor: grabbing; }
+        
+        .ui-overlay { position: absolute; inset: 0; pointer-events: none; z-index: 10; display: flex; flex-direction: column; justify-content: space-between; padding: 20px; }
+        .interactive { pointer-events: auto; }
+        
+        .glass-card { 
+            background: rgba(13, 17, 28, 0.95); 
+            backdrop-filter: blur(24px); 
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            box-shadow: 10px 0 32px 0 rgba(0, 0, 0, 0.5);
+        }
+
+        #info-panel {
+            position: absolute;
+            left: 20px;
+            top: 20px;
+            bottom: 140px; 
+            width: 380px;
+            max-width: calc(100vw - 80px);
+            transition: transform 0.6s cubic-bezier(0.19, 1, 0.22, 1);
+            z-index: 20;
+        }
+
+        #info-panel.hidden-sidebar {
+            transform: translateX(calc(-100% - 20px));
+        }
+
+        .toggle-btn {
+            position: absolute;
+            right: -40px;
+            top: 50%;
+            transform: translateY(-50%);
+            width: 40px;
+            height: 80px;
+            background: rgba(13, 17, 28, 0.95);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-left: none;
+            color: white;
+            border-radius: 0 16px 16px 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            pointer-events: auto;
+        }
+
+        .nav-container { width: 100%; max-width: 1400px; margin: 0 auto; }
+
+        .info-scroll::-webkit-scrollbar { width: 4px; }
+        .info-scroll::-webkit-scrollbar-track { background: transparent; }
+        .info-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 10px; }
+
+        #figure-grid {
+            display: flex;
+            gap: 12px;
+            overflow-x: auto;
+            padding: 10px 0;
+            mask-image: linear-gradient(to right, transparent, black 5%, black 95%, transparent);
+        }
+
+        .figure-item {
+            flex: 0 0 160px;
+            transition: all 0.3s cubic-bezier(0.23, 1, 0.32, 1);
+            border-bottom: 3px solid transparent;
+        }
+
+        .figure-item.active { 
+            background: rgba(255,255,255,0.08); 
+            border-bottom-color: currentColor;
+            transform: translateY(-5px);
+        }
+
+        .category-tab {
+            padding: 6px 16px;
+            font-size: 10px;
+            font-weight: 800;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            border-radius: 99px;
+            cursor: pointer;
+            transition: all 0.2s;
+            border: 1px solid rgba(255,255,255,0.1);
+            color: #64748b;
+            white-space: nowrap;
+        }
+
+        .category-tab.active {
+            background: #3b82f6;
+            color: white;
+            border-color: #3b82f6;
+        }
+
+        #figure-grid::-webkit-scrollbar { display: none; }
+        #figure-grid { -ms-overflow-style: none; scrollbar-width: none; }
+
+        .zoom-controls {
+            position: absolute;
+            right: 20px;
+            top: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        .zoom-btn {
+            width: 44px;
+            height: 44px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-size: 20px;
+            font-weight: bold;
+            border-radius: 12px;
+            transition: all 0.2s;
+        }
+        .zoom-btn:active { transform: scale(0.9); background: rgba(255,255,255,0.15); }
+
+        #loading-overlay {
+            position: fixed;
+            inset: 0;
+            background: #050810;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            z-index: 100;
+            transition: opacity 0.5s ease;
+        }
+    </style>
+</head>
+<body>
+<div id="loading-overlay">
+    <div class="w-12 h-12 border-4 border-blue-500/20 border-t-blue-500 rounded-full animate-spin mb-4"></div>
+    <p class="text-blue-400 text-[10px] font-black uppercase tracking-widest">Compiling Discovery Data...</p>
+</div>
+
+<div id="canvas-container"></div>
+
+<div class="ui-overlay">
+    <div class="zoom-controls interactive">
+        <button class="zoom-btn glass-card" onclick="manualZoom(-30)">+</button>
+        <button class="zoom-btn glass-card" onclick="manualZoom(30)">−</button>
+        <button class="zoom-btn glass-card" style="font-size: 14px;" onclick="resetView()">⟲</button>
+    </div>
+
+    <div id="info-panel" class="glass-card rounded-3xl interactive flex flex-col">
+        <button class="toggle-btn" onclick="toggleSidebar()">
+            <svg id="toggle-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+        </button>
+        
+        <div class="p-6 sm:p-8 pb-4">
+            <div class="flex justify-between items-start mb-2">
+                <div>
+                    <span id="fig-role" class="text-blue-400 text-[10px] font-black uppercase tracking-[0.3em]">Historical Record</span>
+                    <h2 id="fig-name" class="text-2xl font-black text-white italic tracking-tighter mt-1">Marco Polo</h2>
+                </div>
+                <div id="fig-color-tag" class="w-1.5 h-12 rounded-full"></div>
+            </div>
+        </div>
+        
+        <div class="info-scroll overflow-y-auto px-6 sm:px-8 pb-8 flex-grow">
+            <p id="fig-desc" class="text-slate-300 text-sm leading-relaxed font-serif italic mb-6">"..."</p>
+            <div class="space-y-6">
+                <div>
+                    <h4 class="text-[10px] text-slate-500 font-black uppercase tracking-widest mb-3">Historical Significance</h4>
+                    <p id="fig-long-desc" class="text-slate-400 text-xs leading-relaxed"></p>
+                </div>
+                <div id="regions-section">
+                    <h4 class="text-[10px] text-slate-500 font-black uppercase tracking-widest mb-3">Impacted Regions</h4>
+                    <div id="regions-container" class="flex flex-wrap gap-2"></div>
+                </div>
+                <div>
+                    <h4 class="text-[10px] text-slate-500 font-black uppercase tracking-widest mb-3">Key Highlights</h4>
+                    <div id="fact-container" class="grid grid-cols-1 gap-3"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="nav-container interactive mt-auto">
+        <div class="flex gap-2 mb-4 overflow-x-auto no-scrollbar justify-center sm:justify-start px-2">
+            <div class="category-tab active" onclick="setCategory('european')">European Explorers</div>
+            <div class="category-tab" onclick="setCategory('conquistador')">Conquistadors</div>
+            <div class="category-tab" onclick="setCategory('asian')">Asian Leaders</div>
+            <div class="category-tab" onclick="setCategory('other')">Other Figures</div>
+        </div>
+        <div id="figure-grid" class="scrollbar-hide"></div>
+    </div>
+</div>
+
+<script>
+    const figures = {
+        // EUROPEAN EXPLORERS
+        "henry": {
+            name: "Prince Henry", category: "european", color: "#60a5fa", start: [37, -9],
+            points: [[37, -9], [32.6, -16.8], [28, -15.4], [23.7, -15.9], [20.9, -17], [14.7, -17.5]],
+            desc: "The 'brain' behind Portuguese exploration.",
+            long: "Prince Henry established a school for navigation in Sagres. He gathered scientists, mapmakers, and captains to improve maritime technology and mapped the West African coast.",
+            regions: ["Portugal", "Sagres", "West Africa"],
+            facts: ["School for Navigation", "Maritime Brain", "Financed Voyages"]
+        },
+        "columbus": {
+            name: "C. Columbus", category: "european", color: "#f87171", start: [36, -6],
+            points: [[36.5, -6.2], [28.1, -15.4], [24, -45], [22, -60], [24.1, -74.5]],
+            desc: "Reached the Americas in 1492 while seeking Asia.",
+            long: "An Italian navigator who sailed for Spain. Although he sought a route to Asia, his arrival in the New World began centuries of European colonization.",
+            regions: ["Spain", "Bahamas", "Caribbean"],
+            facts: ["1492 Landing", "New World Discovery", "Colonization Start"]
+        },
+        "da_gama": {
+            name: "Vasco da Gama", category: "european", color: "#34d399", start: [38, -9],
+            points: [[38.7, -9.1], [14.6, -17.4], [-10.5, -12], [-33.9, 18.4], [-25.9, 32.5], [-4, 39.6], [11.1, 75.8]],
+            desc: "Opened the direct sea route to India.",
+            long: "A Portuguese explorer who sailed around the Cape of Good Hope (1497-1498). This opened a direct spice trade route between Europe and Asia.",
+            regions: ["Lisbon", "Cape of Good Hope", "Calicut, India"],
+            facts: ["Spice Trade Route", "Indian Ocean Pioneer", "Viceroy"]
+        },
+        "magellan": {
+            name: "F. Magellan", category: "european", color: "#fbbf24", start: [37, -5],
+            points: [[37.2, -6.3], [14.7, -17.5], [-8.4, -34.8], [-34.6, -58.3], [-52.6, -70.5], [-45, -120], [-10, -175], [10, 160], [10.3, 124]],
+            desc: "Led the first circumnavigation of the world.",
+            long: "A Portuguese explorer who led a Spanish expedition in 1519. He reached the Philippines in 1521, where he was killed in the Battle of Mactan.",
+            regions: ["Spain", "Strait of Magellan", "Philippines"],
+            facts: ["Circumnavigation", "Pacific Ocean Naming", "Global Proof"]
+        },
+        "vespucci": {
+            name: "Amerigo Vespucci", category: "european", color: "#a78bfa", start: [43, 11],
+            points: [[43, 11], [37, -9], [5, -40], [-10, -35], [-20, -40]],
+            desc: "Realized the New World was a separate continent.",
+            long: "An Italian explorer who realized the lands reached by Columbus were not Asia. The continent was later named 'America' in his honor.",
+            regions: ["Florence", "South America", "Amazon Basin"],
+            facts: ["America Namesake", "Cartographer", "New World Realization"]
+        },
+        "dias": {
+            name: "Bartolomeu Dias", category: "european", color: "#fb923c", start: [38, -9],
+            points: [[38.7, -9.1], [14.7, -17.5], [-34.8, 19.9]],
+            desc: "First to sail around the southern tip of Africa.",
+            long: "In 1488, he sailed around the southern tip of Africa, which he named the 'Cape of Storms' (later renamed Cape of Good Hope).",
+            regions: ["Portugal", "Cape of Good Hope"],
+            facts: ["Cape of Storms", "Southern Tip Gate", "Trade Route Key"]
+        },
+        "cabral": {
+            name: "Pedro Cabral", category: "european", color: "#2dd4bf", start: [38, -9],
+            points: [[38.7, -9.1], [15, -20], [-16.5, -38.5], [-34, 18], [11, 75]],
+            desc: "Reached the coast of Brazil in 1500.",
+            long: "While on a voyage to India, Cabral swung far into the Atlantic and reached the coast of Brazil, claiming it for Portugal.",
+            regions: ["Portugal", "Brazil", "India"],
+            facts: ["Brazil Reach", "Fleet Commander", "Portuguese Legacy"]
+        },
+        "balboa": {
+            name: "Vasco de Balboa", category: "european", color: "#f472b6", start: [18, -65],
+            points: [[18, -65], [9.3, -79.5], [8.9, -79.6]],
+            desc: "First European to reach the eastern shore of the Pacific.",
+            long: "Crossed the Isthmus of Panama in 1513, becoming the first European to see the 'South Sea' (Pacific Ocean) from the New World.",
+            regions: ["Hispaniola", "Panama", "Pacific Ocean"],
+            facts: ["Isthmus Crossing", "Pacific Discovery", "South Sea Namer"]
+        },
+        "albuquerque": {
+            name: "A. de Albuquerque", category: "european", color: "#818cf8", start: [38, -9],
+            points: [[38.7, -9.1], [-34, 18], [15.5, 73.8], [2.2, 102.2]],
+            desc: "Strengthened Portugal's hold on Indian Ocean trade.",
+            long: "A Portuguese general who captured Goa in India and Malacca in Malaysia, securing Portuguese dominance over the spice trade.",
+            regions: ["Goa, India", "Malacca, Malaysia", "Indian Ocean"],
+            facts: ["Naval General", "Trade Fortress Builder", "Empire Architect"]
+        },
+
+        // CONQUISTADORS
+        "cortes": {
+            name: "Hernan Cortes", category: "conquistador", color: "#ef4444", start: [39, -6],
+            points: [[36.5, -6.2], [23.1, -82.3], [19.4, -96.1], [19.4, -99.1]],
+            desc: "Conquered the Aztec Empire.",
+            long: "Arrived in Mexico in 1519. He led forces that conquered the Aztec capital, Tenochtitlan, in 1521, establishing the colony of New Spain.",
+            regions: ["Spain", "Mexico", "Tenochtitlan"],
+            facts: ["Aztec Conquest", "New Spain Founder", "Tenochtitlan Fall"]
+        },
+        "pizarro": {
+            name: "F. Pizarro", category: "conquistador", color: "#f97316", start: [39, -6],
+            points: [[36.5, -6.2], [9.3, -79.5], [-12.1, -77.1]],
+            desc: "Conquered the Inca Empire.",
+            long: "Traveled to Peru in 1532 and conquered the Inca Empire. He captured Atahualpa and eventually founded the city of Lima.",
+            regions: ["Spain", "Peru", "Lima"],
+            facts: ["Inca Conquest", "Lima Founder", "Andes Explorer"]
+        },
+
+        // ASIAN LEADERS
+        "zheng_he": {
+            name: "Zheng He", category: "asian", color: "#eab308", start: [32, 118],
+            points: [[32.1, 118.8], [14.3, 109], [1.3, 103.8], [6, 80], [12.9, 44.9], [-4, 39.6]],
+            desc: "Led the Ming Dynasty's massive naval expeditions.",
+            long: "A Chinese admiral who led seven naval expeditions between 1405 and 1433 to demonstrate Chinese power and establish diplomatic ties.",
+            regions: ["Nanjing, China", "Southeast Asia", "East Africa"],
+            facts: ["Seven Voyages", "Treasure Fleets", "Ming Diplomacy"]
+        },
+        "ibn_battuta": {
+            name: "Ibn Battuta", category: "asian", color: "#10b981", start: [35, -5],
+            points: [[35.7, -5.8], [31.2, 29.9], [21.4, 39.1], [15.3, 73.9], [3.1, 101.6], [31, 121], [35.7, -5.8]],
+            desc: "Traveled 120,700km through the Islamic world.",
+            long: "A Moroccan scholar who traveled for nearly 30 years, recording observations in his famous travelogue, the Rihla.",
+            regions: ["Morocco", "Mecca", "Mali", "India", "China"],
+            facts: ["The Rihla", "Global Scholar", "Medieval Travels"]
+        },
+        "akbar": {
+            name: "Akbar the Great", category: "asian", color: "#c026d3", start: [27, 78],
+            points: [[27, 78]],
+            desc: "Mughal ruler known for religious reconciliation.",
+            long: "Known for his policy of reconciliation toward Hindu subjects, he expanded the Mughal empire and built a fair administrative system.",
+            regions: ["North India", "Agra", "Delhi"],
+            facts: ["Religious Tolerance", "Mughal Expansion", "Fair Taxation"]
+        },
+        "tokugawa": {
+            name: "Tokugawa Ieyasu", category: "asian", color: "#f43f5e", start: [35.7, 139.7],
+            points: [[35.7, 139.7]],
+            desc: "Founder of the Tokugawa Shogunate.",
+            long: "Unified Japan and established the Shogunate. His successors implemented the Sakoku policy of national isolation.",
+            regions: ["Edo (Tokyo)", "Japan"],
+            facts: ["Shogunate Founder", "Unification of Japan", "Sakoku Origins"]
+        },
+        "atahualpa": {
+            name: "Atahualpa", category: "asian", color: "#d946ef", start: [-13, -77],
+            points: [[-13, -77]],
+            desc: "The last sovereign emperor of the Inca Empire.",
+            long: "Captured and executed by Pizarro's forces in Cajamarca despite offering a room full of gold as ransom.",
+            regions: ["Andes", "Cuzco", "Peru"],
+            facts: ["Last Sapa Inca", "Gold Ransom", "Andes Legacy"]
+        },
+        "montezuma": {
+            name: "Montezuma II", category: "asian", color: "#6366f1", start: [19.4, -99.1],
+            points: [[19.4, -99.1]],
+            desc: "Aztec emperor during the Spanish arrival.",
+            long: "Ruled Tenochtitlan during the arrival of Cortes and was taken hostage before the fall of his empire.",
+            regions: ["Valley of Mexico", "Tenochtitlan"],
+            facts: ["Aztec Emperor", "Tenochtitlan Ruler", "Spanish Hostage"]
+        },
+        "babur": {
+            name: "Babur", category: "asian", color: "#06b6d4", start: [40, 69],
+            points: [[40, 69], [34, 71], [28.6, 77.2]],
+            desc: "Founder of the Mughal Empire in India.",
+            long: "A descendant of Tamerlane and Genghis Khan who began his conquest by invading Delhi in 1526.",
+            regions: ["Fergana", "Kabul", "Delhi"],
+            facts: ["Mughal Founder", "Panipat Victor", "Poet Warrior"]
+        },
+
+        // OTHER FIGURES
+        "marco_polo": {
+            name: "Marco Polo", category: "other", color: "#f59e0b", start: [45, 12],
+            points: [[45.4, 12.3], [41, 28.9], [34, 69], [39.4, 75.9], [39.9, 116.4]],
+            desc: "Inspired explorers like Columbus with his China travels.",
+            long: "A Venetian merchant whose book 'The Travels of Marco Polo' introduced Europeans to the wealth and technology of Asia.",
+            regions: ["Venice", "Silk Road", "China"],
+            facts: ["Travels Author", "Silk Road Explorer", "Inspiration to Discovery"]
+        },
+        "pope_alexander": {
+            name: "Pope Alexander VI", category: "other", color: "#ffffff", start: [41.9, 12.4],
+            points: [[41.9, 12.4]],
+            desc: "Settled disputes with the Line of Demarcation.",
+            long: "The Pope who established the original 'Line of Demarcation' in 1493 to settle territorial disputes between Spain and Portugal.",
+            regions: ["Rome", "Vatican City"],
+            facts: ["Line of Demarcation", "Borgia Pope", "Global Arbitrator"]
+        }
+    };
+
+    let scene, camera, renderer, mapGroup, routeGroup;
+    let markers = [];
+    let isDragging = false, px = 0, py = 0;
+    let currentCategory = 'european';
+    let initialPinchDistance = null, initialCameraZ = null;
+
+    const MAP_WIDTH = 400;
+    const MAP_HEIGHT = 200;
+
+    function init() {
+        const manager = new THREE.LoadingManager();
+        manager.onLoad = () => {
+            document.getElementById('loading-overlay').style.opacity = '0';
+            setTimeout(() => { document.getElementById('loading-overlay').style.display = 'none'; }, 500);
+        };
+
+        scene = new THREE.Scene();
+        camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 1, 2000);
+        camera.position.z = 250;
+
+        renderer = new THREE.WebGLRender
